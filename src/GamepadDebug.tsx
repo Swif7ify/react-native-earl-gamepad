@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { memo, useMemo } from "react";
 import {
 	ScrollView,
 	StyleSheet,
@@ -16,17 +16,22 @@ type Props = {
 	axisThreshold?: number;
 };
 
-const trackedAxes: StickAxisName[] = ["leftX", "leftY", "rightX", "rightY"];
-
 const format = (value?: number) => (value ?? 0).toFixed(2);
 
 type ControllerVisualProps = {
-	pressed: (key: GamepadButtonName) => boolean;
-	axis: (key: StickAxisName) => number;
-	value: (key: GamepadButtonName) => number;
+	pressedButtons: Set<GamepadButtonName>;
+	axes: Partial<Record<StickAxisName, number>>;
+	buttonValues: Partial<Record<GamepadButtonName, number>>;
 };
 
-function ControllerVisual({ pressed, axis, value }: ControllerVisualProps) {
+const ControllerVisual = memo(function ControllerVisual({
+	pressedButtons,
+	axes,
+	buttonValues,
+}: ControllerVisualProps) {
+	const pressed = (key: GamepadButtonName) => pressedButtons.has(key);
+	const axis = (key: StickAxisName) => axes[key] ?? 0;
+	const value = (key: GamepadButtonName) => buttonValues[key] ?? 0;
 	const level = (name: GamepadButtonName) => {
 		const v = value(name);
 		return Math.max(v, pressed(name) ? 1 : 0);
@@ -325,7 +330,80 @@ function ControllerVisual({ pressed, axis, value }: ControllerVisualProps) {
 			</View>
 		</View>
 	);
-}
+});
+
+type StickCardProps = {
+	title: string;
+	xLabel: string;
+	yLabel: string;
+	x: number;
+	y: number;
+};
+
+const StickCard = memo(function StickCard({
+	title,
+	xLabel,
+	yLabel,
+	x,
+	y,
+}: StickCardProps) {
+	const radius = 44;
+	const dotX = x * radius;
+	const dotY = y * radius;
+	const distance = Math.hypot(dotX, dotY);
+	const hasMovement = distance > 1;
+	const angleDeg = Math.atan2(dotY, dotX) * (180 / Math.PI);
+
+	return (
+		<View style={styles.stickCard}>
+			<Text style={styles.stickTitle}>{title}</Text>
+			<View style={styles.stickContent}>
+				<View style={styles.stickAxesList}>
+					<View style={styles.stickAxisRow}>
+						<Text style={styles.stickAxisLabel}>{xLabel}</Text>
+						<Text style={styles.stickAxisValue}>{format(x)}</Text>
+					</View>
+					<View style={styles.stickAxisRow}>
+						<Text style={styles.stickAxisLabel}>{yLabel}</Text>
+						<Text style={styles.stickAxisValue}>{format(y)}</Text>
+					</View>
+				</View>
+				<View style={styles.stickPlot}>
+					<View style={styles.stickCircle}>
+						<View style={styles.stickCrosshairH} />
+						<View style={styles.stickCrosshairV} />
+						{hasMovement && (
+							<View
+								style={[
+									styles.stickGuideDiag,
+									{
+										width: distance,
+										left: 55 + dotX / 2 - distance / 2,
+										top: 55 + dotY / 2,
+										transform: [
+											{ rotate: `${angleDeg}deg` },
+										],
+									},
+								]}
+							/>
+						)}
+						<View
+							style={[
+								styles.stickDot,
+								{
+									transform: [
+										{ translateX: dotX },
+										{ translateY: dotY },
+									],
+								},
+							]}
+						/>
+					</View>
+				</View>
+			</View>
+		</View>
+	);
+});
 
 export default function GamepadDebug({
 	enabled = true,
@@ -348,110 +426,40 @@ export default function GamepadDebug({
 		() => Array.from(pressedButtons).sort(),
 		[pressedButtons],
 	);
-	const pressed = (key: GamepadButtonName) => pressedButtons.has(key);
-	const axisValue = (key: StickAxisName) => axes[key] ?? 0;
-	const buttonValue = (key: GamepadButtonName) => buttonValues[key] ?? 0;
-	const touchpadPressed = pressed("touchpad");
-
-	const renderStickCard = (
-		title: string,
-		xLabel: string,
-		yLabel: string,
-		x: number,
-		y: number,
-	) => (
-		<View style={styles.stickCard}>
-			<Text style={styles.stickTitle}>{title}</Text>
-			<View style={styles.stickContent}>
-				<View style={styles.stickAxesList}>
-					<View style={styles.stickAxisRow}>
-						<Text style={styles.stickAxisLabel}>{xLabel}</Text>
-						<Text style={styles.stickAxisValue}>{format(x)}</Text>
-					</View>
-					<View style={styles.stickAxisRow}>
-						<Text style={styles.stickAxisLabel}>{yLabel}</Text>
-						<Text style={styles.stickAxisValue}>{format(y)}</Text>
-					</View>
-				</View>
-				<View style={styles.stickPlot}>
-					{(() => {
-						const radius = 44;
-						const dotX = x * radius;
-						const dotY = y * radius;
-						const distance = Math.hypot(dotX, dotY);
-						const hasMovement = distance > 1;
-						return (
-							<View style={styles.stickCircle}>
-								<View style={styles.stickCrosshairH} />
-								<View style={styles.stickCrosshairV} />
-								{hasMovement && (
-									<View
-										style={[
-											styles.stickGuideDiag,
-											{
-												width: distance,
-												left: 55,
-												top: 55,
-												transform: [
-													{
-														rotate: `${
-															Math.atan2(
-																dotY,
-																dotX,
-															) *
-															(180 / Math.PI)
-														}deg`,
-													},
-												],
-											},
-										]}
-									/>
-								)}
-								<View
-									style={[
-										styles.stickDot,
-										{
-											transform: [
-												{ translateX: dotX },
-												{ translateY: dotY },
-											],
-										},
-									]}
-								/>
-							</View>
-						);
-					})()}
-				</View>
-			</View>
-		</View>
-	);
 
 	const isConnected = info.connected;
-	const controllerLabel = info.id ?? "No controller detected";
-	const vendorLabel = info.vendor ?? "—";
-	const productLabel = info.product ?? "—";
-	const mappingLabel = info.mapping ?? "unknown";
-	const timestampLabel =
-		info.timestamp != null ? Math.round(info.timestamp).toString() : "—";
-	const infoItems = [
-		{ label: "Name", value: controllerLabel },
-		{ label: "Vendor", value: vendorLabel },
-		{ label: "Product", value: productLabel },
-		{ label: "Mapping", value: mappingLabel },
-		{ label: "Index", value: info.index != null ? `${info.index}` : "—" },
-		{ label: "Axes", value: `${info.axes || 0}` },
-		{ label: "Buttons", value: `${info.buttons || 0}` },
-		{ label: "Vibration", value: info.canVibrate ? "Yes" : "No" },
-		{ label: "Timestamp", value: timestampLabel },
-	];
+	const infoItems = useMemo(() => {
+		const controllerLabel = info.id ?? "No controller detected";
+		const vendorLabel = info.vendor ?? "—";
+		const productLabel = info.product ?? "—";
+		const mappingLabel = info.mapping ?? "unknown";
+		const timestampLabel =
+			info.timestamp != null
+				? Math.round(info.timestamp).toString()
+				: "—";
+		return [
+			{ label: "Name", value: controllerLabel },
+			{ label: "Vendor", value: vendorLabel },
+			{ label: "Product", value: productLabel },
+			{ label: "Mapping", value: mappingLabel },
+			{
+				label: "Index",
+				value: info.index != null ? `${info.index}` : "—",
+			},
+			{ label: "Axes", value: `${info.axes || 0}` },
+			{ label: "Buttons", value: `${info.buttons || 0}` },
+			{ label: "Vibration", value: info.canVibrate ? "Yes" : "No" },
+			{ label: "Timestamp", value: timestampLabel },
+		];
+	}, [info]);
 
 	return (
 		<View style={styles.container}>
+			{bridge}
 			<ScrollView
 				contentContainerStyle={styles.scrollContent}
 				showsVerticalScrollIndicator={false}
 			>
-				{bridge}
 				<View style={styles.body}>
 					<View style={[styles.card, styles.controllerCard]}>
 						<View style={styles.statusRow}>
@@ -500,9 +508,9 @@ export default function GamepadDebug({
 								</View>
 							)}
 							<ControllerVisual
-								pressed={pressed}
-								axis={axisValue}
-								value={buttonValue}
+								pressedButtons={pressedButtons}
+								axes={axes}
+								buttonValues={buttonValues}
 							/>
 						</View>
 
@@ -558,20 +566,20 @@ export default function GamepadDebug({
 
 						<Text style={styles.sectionTitle}>Axes</Text>
 						<View style={styles.stickGrid}>
-							{renderStickCard(
-								"L STICK",
-								"Axis 0 (leftX)",
-								"Axis 1 (leftY)",
-								axisValue("leftX"),
-								axisValue("leftY"),
-							)}
-							{renderStickCard(
-								"R STICK",
-								"Axis 2 (rightX)",
-								"Axis 3 (rightY)",
-								axisValue("rightX"),
-								axisValue("rightY"),
-							)}
+							<StickCard
+								title="L STICK"
+								xLabel="Axis 0 (leftX)"
+								yLabel="Axis 1 (leftY)"
+								x={axes.leftX ?? 0}
+								y={axes.leftY ?? 0}
+							/>
+							<StickCard
+								title="R STICK"
+								xLabel="Axis 2 (rightX)"
+								yLabel="Axis 3 (rightY)"
+								x={axes.rightX ?? 0}
+								y={axes.rightY ?? 0}
+							/>
 						</View>
 					</View>
 				</View>
@@ -754,7 +762,6 @@ const styles = StyleSheet.create({
 		borderTopWidth: 1,
 		borderColor: "#94a3b8",
 		borderStyle: "dashed",
-		transformOrigin: "left center",
 	},
 	stickDot: {
 		width: 10,

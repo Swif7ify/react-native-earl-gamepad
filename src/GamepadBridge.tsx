@@ -1,5 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
-import { StyleProp, ViewStyle } from "react-native";
+import React, {
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+} from "react";
+import { Platform, StyleProp, ViewStyle } from "react-native";
 import WebView, { WebViewMessageEvent } from "react-native-webview";
 import type {
 	AxisEvent,
@@ -37,40 +42,86 @@ type Props = {
 	style?: StyleProp<ViewStyle>;
 };
 
+type BatchEnvelope = {
+	type: "__batch";
+	messages: GamepadMessage[];
+};
+
+const clampDeadzone = (value: number): number =>
+	Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0.15;
+
+const clampUnit = (value: number, fallback: number): number =>
+	Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
+
+const clampDuration = (value: number): number =>
+	Number.isFinite(value) ? Math.max(0, value) : 500;
+
 // Minimal HTML bridge that polls navigator.getGamepads and posts button/axis changes.
-const buildBridgeHtml = (axisThreshold: number) => `
+const buildBridgeHtml = (initialDeadzone: number) => `
 <!doctype html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
 <body style="margin:0;padding:0;background:#000">
 <script>
 (function(){
-  const deadzone = ${axisThreshold.toFixed(2)};
-  const send = (data) => window.ReactNativeWebView.postMessage(JSON.stringify(data));
+  let deadzone = ${initialDeadzone};
+  const post = (payload) => {
+    if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+      window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+    }
+  };
+  const flush = (batch) => {
+    if (!batch.length) return;
+    if (batch.length === 1) {
+      post(batch[0]);
+    } else {
+      post({ type: '__batch', messages: batch });
+    }
+  };
   const buttonNames = ['a','b','x','y','lb','rb','lt','rt','back','start','ls','rs','dpadUp','dpadDown','dpadLeft','dpadRight','home','touchpad'];
   const axisNames = ['leftX','leftY','rightX','rightY'];
+  const EMPTY_AXES = { leftX: 0, leftY: 0, rightX: 0, rightY: 0 };
   let prevButtons = [];
   let prevAxes = [];
-  let prevInfoJson = '';
+  let prevInfoKey = '';
   let prevStateJson = '';
+  let activePadIndex = null;
+  let rafId = 0;
 
-  function sendState(stateObj){
+  const nameForIndex = (index) => buttonNames[index] || ('button-' + index);
+
+  function getActiveGamepad(){
+    const pads = (navigator.getGamepads && navigator.getGamepads()) || [];
+    if (activePadIndex !== null) {
+      const current = pads[activePadIndex];
+      if (current && current.connected !== false) return current;
+    }
+    if (pads[0] && pads[0].connected !== false) return pads[0];
+    for (let i = 0; i < pads.length; i++) {
+      const pad = pads[i];
+      if (pad && pad.connected !== false) return pad;
+    }
+    return null;
+  }
+
+  function sendState(stateObj, enqueue){
     const nextJson = JSON.stringify(stateObj);
     if (nextJson !== prevStateJson) {
       prevStateJson = nextJson;
-      send(stateObj);
+      enqueue(stateObj);
     }
   }
 
   function parseVendorProduct(id){
-    const vendorMatch = /Vendor:\s?([0-9a-fA-F]+)/i.exec(id || '') || /VID_([0-9a-fA-F]+)/i.exec(id || '');
-    const productMatch = /Product:\s?([0-9a-fA-F]+)/i.exec(id || '') || /PID_([0-9a-fA-F]+)/i.exec(id || '');
+    const str = id || '';
+    const vendorMatch = /Vendor:\\s*([0-9a-fA-F]+)/i.exec(str) || /VID_([0-9a-fA-F]+)/i.exec(str);
+    const productMatch = /Product:\\s*([0-9a-fA-F]+)/i.exec(str) || /PID_([0-9a-fA-F]+)/i.exec(str);
     return {
       vendor: vendorMatch ? vendorMatch[1] : null,
       product: productMatch ? productMatch[1] : null,
     };
   }
 
-  function sendInfo(gp){
+  function sendInfo(gp, enqueue){
     const connected = !!gp;
     const { vendor, product } = parseVendorProduct(gp?.id || '');
     const info = {
@@ -86,15 +137,54 @@ const buildBridgeHtml = (axisThreshold: number) => `
       axes: gp?.axes?.length ?? 0,
       buttons: gp?.buttons?.length ?? 0,
     };
-    const nextJson = JSON.stringify(info);
-    if (nextJson !== prevInfoJson) {
-      prevInfoJson = nextJson;
-      send(info);
+    const metaKey = JSON.stringify([
+      connected,
+      info.index,
+      info.id,
+      info.mapping,
+      info.canVibrate,
+      info.vendor,
+      info.product,
+      info.axes,
+      info.buttons,
+    ]);
+    if (metaKey !== prevInfoKey) {
+      prevInfoKey = metaKey;
+      enqueue(info);
     }
   }
 
+  function clearActiveInputs(enqueue){
+    if (prevButtons.length) {
+      prevButtons.forEach((btn, index) => {
+        if (!btn) return;
+        if (btn.pressed || btn.value !== 0) {
+          const name = nameForIndex(index);
+          enqueue({ type:'button', button:name, index, pressed:false, value:0 });
+          if (btn.pressed) {
+            if (index === 12) enqueue({ type:'dpad', key:'up', pressed:false });
+            if (index === 13) enqueue({ type:'dpad', key:'down', pressed:false });
+            if (index === 14) enqueue({ type:'dpad', key:'left', pressed:false });
+            if (index === 15) enqueue({ type:'dpad', key:'right', pressed:false });
+          }
+        }
+      });
+      prevButtons = [];
+    }
+    if (prevAxes.length) {
+      prevAxes.forEach((prevVal, index) => {
+        if (prevVal && prevVal !== 0) {
+          const name = axisNames[index] || ('axis-' + index);
+          enqueue({ type:'axis', axis:name, index, value:0 });
+        }
+      });
+      prevAxes = [];
+    }
+    sendState({ type:'state', pressed: [], values: {}, axes: { ...EMPTY_AXES } }, enqueue);
+  }
+
   function vibrateOnce(duration, strong, weak){
-    const pad = (navigator.getGamepads && navigator.getGamepads()[0]) || null;
+    const pad = getActiveGamepad();
     if (!pad || !pad.vibrationActuator || !pad.vibrationActuator.playEffect) return;
     try {
       pad.vibrationActuator.playEffect('dual-rumble', {
@@ -108,7 +198,7 @@ const buildBridgeHtml = (axisThreshold: number) => `
   }
 
   function stopVibration(){
-    const pad = (navigator.getGamepads && navigator.getGamepads()[0]) || null;
+    const pad = getActiveGamepad();
     if (!pad || !pad.vibrationActuator) return;
     if (typeof pad.vibrationActuator.reset === 'function') {
       try { pad.vibrationActuator.reset(); } catch (err) {}
@@ -117,38 +207,47 @@ const buildBridgeHtml = (axisThreshold: number) => `
 
   window.__earlVibrateOnce = vibrateOnce;
   window.__earlStopVibration = stopVibration;
-
-  const nameForIndex = (index) => {
-    if (buttonNames[index]) return buttonNames[index];
-    if (index === 16) return 'home';
-    if (index === 17) return 'touchpad';
-    return 'button-' + index;
+  window.__earlSetDeadzone = function(next){
+    if (typeof next === 'number' && Number.isFinite(next)) {
+      deadzone = Math.max(0, Math.min(1, next));
+    }
   };
 
   function poll(){
-    const pads = (navigator.getGamepads && navigator.getGamepads()) || [];
-    const gp = pads[0];
-    sendInfo(gp);
+    const batch = [];
+    const enqueue = (msg) => batch.push(msg);
+    const gp = getActiveGamepad();
+    activePadIndex = gp ? gp.index : null;
+    sendInfo(gp, enqueue);
     if (gp) {
       const pressedNow = [];
       const valueMap = {};
-      const axesState = {};
+      const axesState = { ...EMPTY_AXES };
       // Buttons
       gp.buttons?.forEach((btn, index) => {
         const name = nameForIndex(index);
+        const pressed = !!btn?.pressed;
+        const value = btn?.value ?? 0;
         const prevBtn = prevButtons[index] || { pressed:false, value:0 };
-        const changed = prevBtn.pressed !== btn.pressed || Math.abs(prevBtn.value - btn.value) > 0.01;
-        if (changed) {
-          send({ type:'button', button:name, index, pressed: !!btn.pressed, value: btn.value ?? 0 });
-          // Also surface d-pad convenience events for the standard indices
-          if (index === 12) send({ type:'dpad', key:'up', pressed: !!btn.pressed });
-          if (index === 13) send({ type:'dpad', key:'down', pressed: !!btn.pressed });
-          if (index === 14) send({ type:'dpad', key:'left', pressed: !!btn.pressed });
-          if (index === 15) send({ type:'dpad', key:'right', pressed: !!btn.pressed });
+        const pressedChanged = prevBtn.pressed !== pressed;
+        const valueChanged =
+          Math.abs(prevBtn.value - value) > 0.01 ||
+          (value === 0 && prevBtn.value !== 0) ||
+          (value === 1 && prevBtn.value !== 1);
+        if (pressedChanged || valueChanged) {
+          enqueue({ type:'button', button:name, index, pressed, value });
+          // Also surface d-pad convenience events for the standard indices on press/release
+          if (pressedChanged) {
+            if (index === 12) enqueue({ type:'dpad', key:'up', pressed });
+            if (index === 13) enqueue({ type:'dpad', key:'down', pressed });
+            if (index === 14) enqueue({ type:'dpad', key:'left', pressed });
+            if (index === 15) enqueue({ type:'dpad', key:'right', pressed });
+          }
+          prevButtons[index] = { pressed, value };
         }
-        if (btn?.pressed) pressedNow.push(name);
-        valueMap[name] = btn?.value ?? 0;
-        prevButtons[index] = { pressed: !!btn.pressed, value: btn.value ?? 0 };
+        const effective = prevButtons[index] || { pressed:false, value:0 };
+        if (effective.pressed) pressedNow.push(name);
+        valueMap[name] = effective.value;
       });
 
       // Axes
@@ -156,60 +255,42 @@ const buildBridgeHtml = (axisThreshold: number) => `
         const name = axisNames[index] || ('axis-' + index);
         const value = Math.abs(raw) < deadzone ? 0 : raw;
         const prevVal = prevAxes[index] ?? 0;
-        if (Math.abs(prevVal - value) > 0.01) {
-          send({ type:'axis', axis:name, index, value });
+        const changed =
+          Math.abs(prevVal - value) > 0.01 ||
+          (value === 0 && prevVal !== 0) ||
+          (Math.abs(value) === 1 && prevVal !== value);
+        if (changed) {
+          enqueue({ type:'axis', axis:name, index, value });
+          prevAxes[index] = value;
         }
-        axesState[name] = value;
-        prevAxes[index] = value;
+        axesState[name] = prevAxes[index] ?? 0;
       });
 
-      sendState({ type:'state', pressed: pressedNow, values: valueMap, axes: axesState });
+      sendState({ type:'state', pressed: pressedNow, values: valueMap, axes: axesState }, enqueue);
     } else {
-      // If no pad, send a single disconnected info payload
-      sendInfo(null);
-      if (prevButtons.length) {
-        prevButtons.forEach((btn, index) => {
-          if (btn?.pressed) {
-            const name = nameForIndex(index);
-            send({ type:'button', button:name, index, pressed:false, value:0 });
-            if (index === 12) send({ type:'dpad', key:'up', pressed:false });
-            if (index === 13) send({ type:'dpad', key:'down', pressed:false });
-            if (index === 14) send({ type:'dpad', key:'left', pressed:false });
-            if (index === 15) send({ type:'dpad', key:'right', pressed:false });
-          }
-        });
-        prevButtons = [];
-      }
-      if (prevAxes.length) {
-        prevAxes.forEach((prevVal, index) => {
-          if (prevVal !== 0) {
-            const name = axisNames[index] || ('axis-' + index);
-            send({ type:'axis', axis:name, index, value:0 });
-          }
-        });
-        prevAxes = [];
-      }
-      sendState({ type:'state', pressed: [], values: {}, axes: {} });
+      clearActiveInputs(enqueue);
     }
-    requestAnimationFrame(poll);
+    flush(batch);
+    rafId = requestAnimationFrame(poll);
   }
 
-  window.addEventListener('gamepadconnected', () => send({ type:'status', state:'connected' }));
-  window.addEventListener('gamepaddisconnected', () => {
-    // Clear previously pressed states so consumers do not get stuck buttons.
-    prevButtons.forEach((btn, index) => {
-      if (btn?.pressed) {
-        const name = buttonNames[index] || ('button-' + index);
-        send({ type:'button', button:name, index, pressed:false, value:0 });
-        if (index === 12) send({ type:'dpad', key:'up', pressed:false });
-        if (index === 13) send({ type:'dpad', key:'down', pressed:false });
-        if (index === 14) send({ type:'dpad', key:'left', pressed:false });
-        if (index === 15) send({ type:'dpad', key:'right', pressed:false });
-      }
-    });
-    prevButtons = [];
-    prevAxes = [];
-    send({ type:'status', state:'disconnected' });
+  window.addEventListener('gamepadconnected', () => post({ type:'status', state:'connected' }));
+  window.addEventListener('gamepaddisconnected', (event) => {
+    const disconnectedIndex = event?.gamepad?.index;
+    if (activePadIndex !== null && disconnectedIndex !== undefined && disconnectedIndex !== activePadIndex) {
+      return;
+    }
+    const batch = [];
+    const enqueue = (msg) => batch.push(msg);
+    activePadIndex = null;
+    // Clear previously pressed states and active axes so consumers do not get stuck inputs.
+    clearActiveInputs(enqueue);
+    sendInfo(null, enqueue);
+    enqueue({ type:'status', state:'disconnected' });
+    flush(batch);
+  });
+  window.addEventListener('pagehide', () => {
+    if (rafId) cancelAnimationFrame(rafId);
   });
   poll();
 })();
@@ -235,71 +316,149 @@ export default function GamepadBridge({
 	style,
 }: Props) {
 	const webviewRef = useRef<WebViewHandle | null>(null);
-	const html = useMemo(() => buildBridgeHtml(axisThreshold), [axisThreshold]);
+	const setWebViewRef = useCallback((node: WebViewHandle | null) => {
+		webviewRef.current = node;
+	}, []);
+	const isLoadedRef = useRef(false);
+	const safeThreshold = clampDeadzone(axisThreshold);
+	const initialThresholdRef = useRef(safeThreshold);
+	const thresholdRef = useRef(safeThreshold);
+	thresholdRef.current = safeThreshold;
+
+	const callbacksRef = useRef({
+		onDpad,
+		onButton,
+		onAxis,
+		onStatus,
+		onInfo,
+		onState,
+	});
+	callbacksRef.current = {
+		onDpad,
+		onButton,
+		onAxis,
+		onStatus,
+		onInfo,
+		onState,
+	};
+
+	const html = useMemo(() => buildBridgeHtml(initialThresholdRef.current), []);
 
 	const focusBridge = useCallback(() => {
 		// On Android controllers, ensure the WebView is focusable so DPAD events feed navigator.getGamepads
+		if (Platform.OS !== "android") return;
 		const node = webviewRef.current;
-		node?.setNativeProps?.({ focusable: true, focusableInTouchMode: true });
-		node?.requestFocus?.();
+		try {
+			node?.setNativeProps?.({
+				focusable: true,
+				focusableInTouchMode: true,
+			});
+			node?.requestFocus?.();
+		} catch {
+			// Safe fallback on React Native New Architecture (Fabric) where setNativeProps may be unsupported
+		}
 	}, []);
 
+	const syncDeadzone = useCallback((value: number) => {
+		const node = webviewRef.current;
+		if (!node) return;
+		node.injectJavaScript(
+			`window.__earlSetDeadzone && window.__earlSetDeadzone(${value}); true;`,
+		);
+	}, []);
+
+	const handleLoad = useCallback(() => {
+		isLoadedRef.current = true;
+		focusBridge();
+		syncDeadzone(thresholdRef.current);
+	}, [focusBridge, syncDeadzone]);
+
 	useEffect(() => {
-		if (enabled) focusBridge();
+		if (enabled) {
+			focusBridge();
+		} else {
+			isLoadedRef.current = false;
+		}
 	}, [enabled, focusBridge]);
+
+	useEffect(() => {
+		if (!enabled || !isLoadedRef.current) return;
+		syncDeadzone(safeThreshold);
+	}, [enabled, safeThreshold, syncDeadzone]);
 
 	useEffect(() => {
 		if (!enabled || !vibrationRequest) return;
 		const node = webviewRef.current;
 		if (!node) return;
 		if (vibrationRequest.type === "once") {
+			const duration = clampDuration(vibrationRequest.duration);
+			const strong = clampUnit(vibrationRequest.strong, 1);
+			const weak = clampUnit(vibrationRequest.weak, 1);
 			node.injectJavaScript(
-				`window.__earlVibrateOnce(${Math.max(
-					vibrationRequest.duration,
-					0,
-				)}, ${Math.max(
-					Math.min(vibrationRequest.strong, 1),
-					0,
-				)}, ${Math.max(Math.min(vibrationRequest.weak, 1), 0)}); true;`,
+				`window.__earlVibrateOnce && window.__earlVibrateOnce(${duration}, ${strong}, ${weak}); true;`,
 			);
 		} else {
-			node.injectJavaScript(`window.__earlStopVibration(); true;`);
+			node.injectJavaScript(
+				`window.__earlStopVibration && window.__earlStopVibration(); true;`,
+			);
 		}
 	}, [enabled, vibrationRequest]);
 
-	if (!enabled) return null;
-
-	const handleMessage = (event: WebViewMessageEvent) => {
-		try {
-			const data: GamepadMessage = JSON.parse(event.nativeEvent.data);
+	const handleMessage = useCallback((event: WebViewMessageEvent) => {
+		const dispatch = (data: GamepadMessage) => {
 			if (data.type === "dpad") {
-				onDpad?.(data);
+				callbacksRef.current.onDpad?.(data);
 			} else if (data.type === "button") {
-				onButton?.(data);
+				callbacksRef.current.onButton?.(data);
 			} else if (data.type === "axis") {
-				onAxis?.(data);
+				callbacksRef.current.onAxis?.(data);
 			} else if (data.type === "status") {
-				onStatus?.(data);
+				callbacksRef.current.onStatus?.(data);
 			} else if (data.type === "info") {
-				onInfo?.(data);
+				callbacksRef.current.onInfo?.(data);
 			} else if (data.type === "state") {
-				onState?.(data);
+				callbacksRef.current.onState?.(data);
+			}
+		};
+
+		try {
+			const parsed: GamepadMessage | BatchEnvelope = JSON.parse(
+				event.nativeEvent.data,
+			);
+			if (
+				parsed &&
+				parsed.type === "__batch" &&
+				Array.isArray(parsed.messages)
+			) {
+				for (let i = 0; i < parsed.messages.length; i++) {
+					dispatch(parsed.messages[i]);
+				}
+			} else if (parsed) {
+				dispatch(parsed as GamepadMessage);
 			}
 		} catch {
 			// ignore malformed messages
 		}
-	};
+	}, []);
+
+	if (!enabled) return null;
 
 	return (
 		<WebView
-			ref={webviewRef as any}
+			ref={setWebViewRef}
 			source={{ html }}
 			originWhitelist={["*"]}
 			onMessage={handleMessage}
 			javaScriptEnabled
-			onLoad={focusBridge}
+			onLoad={handleLoad}
 			onLayout={focusBridge}
 			onTouchStart={focusBridge}
+			accessible={false}
+			importantForAccessibility="no-hide-descendants"
+			scrollEnabled={false}
+			bounces={false}
+			showsHorizontalScrollIndicator={false}
+			showsVerticalScrollIndicator={false}
 			style={
 				style ?? {
 					width: 1,
