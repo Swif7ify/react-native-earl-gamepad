@@ -407,6 +407,7 @@ const StickCard = memo(function StickCard({
 export default function GamepadDebug({
 	enabled = true,
 	axisThreshold = 0.15,
+	gamepadIndex,
 }: GamepadDebugProps) {
 	const {
 		bridge,
@@ -419,6 +420,7 @@ export default function GamepadDebug({
 	} = useGamepad({
 		enabled,
 		axisThreshold,
+		gamepadIndex,
 	});
 
 	const pressedList = useMemo(

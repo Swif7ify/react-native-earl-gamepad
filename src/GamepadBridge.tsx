@@ -22,14 +22,23 @@ const clampUnit = (value: number, fallback: number): number =>
 const clampDuration = (value: number): number =>
 	Number.isFinite(value) ? Math.max(0, value) : 500;
 
+const normalizeGamepadIndex = (value?: number): number | null =>
+	typeof value === "number" && Number.isInteger(value) && value >= 0
+		? value
+		: null;
+
 // Minimal HTML bridge that polls navigator.getGamepads and posts button/axis changes.
-const buildBridgeHtml = (initialDeadzone: number) => `
+const buildBridgeHtml = (
+	initialDeadzone: number,
+	initialGamepadIndex: number | null,
+) => `
 <!doctype html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
 <body style="margin:0;padding:0;background:#000">
 <script>
 (function(){
   let deadzone = ${initialDeadzone};
+  let targetPadIndex = ${initialGamepadIndex === null ? "null" : initialGamepadIndex};
   const post = (payload) => {
     if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
       window.ReactNativeWebView.postMessage(JSON.stringify(payload));
@@ -57,6 +66,10 @@ const buildBridgeHtml = (initialDeadzone: number) => `
 
   function getActiveGamepad(){
     const pads = (navigator.getGamepads && navigator.getGamepads()) || [];
+    if (targetPadIndex !== null) {
+      const targeted = pads[targetPadIndex];
+      return targeted && targeted.connected !== false ? targeted : null;
+    }
     if (activePadIndex !== null) {
       const current = pads[activePadIndex];
       if (current && current.connected !== false) return current;
@@ -178,6 +191,12 @@ const buildBridgeHtml = (initialDeadzone: number) => `
       deadzone = Math.max(0, Math.min(1, next));
     }
   };
+  window.__earlSetGamepadIndex = function(next){
+    targetPadIndex =
+      typeof next === 'number' && Number.isInteger(next) && next >= 0
+        ? next
+        : null;
+  };
 
   function poll(){
     const batch = [];
@@ -240,10 +259,20 @@ const buildBridgeHtml = (initialDeadzone: number) => `
     rafId = requestAnimationFrame(poll);
   }
 
-  window.addEventListener('gamepadconnected', () => post({ type:'status', state:'connected' }));
+  window.addEventListener('gamepadconnected', (event) => {
+    const connectedIndex = event?.gamepad?.index;
+    if (targetPadIndex !== null && connectedIndex !== undefined && connectedIndex !== targetPadIndex) {
+      return;
+    }
+    post({ type:'status', state:'connected' });
+  });
   window.addEventListener('gamepaddisconnected', (event) => {
     const disconnectedIndex = event?.gamepad?.index;
-    if (activePadIndex !== null && disconnectedIndex !== undefined && disconnectedIndex !== activePadIndex) {
+    if (targetPadIndex !== null) {
+      if (disconnectedIndex !== undefined && disconnectedIndex !== targetPadIndex) {
+        return;
+      }
+    } else if (activePadIndex !== null && disconnectedIndex !== undefined && disconnectedIndex !== activePadIndex) {
       return;
     }
     const batch = [];
@@ -272,6 +301,7 @@ type WebViewHandle = {
 export default function GamepadBridge({
 	enabled = true,
 	axisThreshold = 0.15,
+	gamepadIndex,
 	onDpad,
 	onButton,
 	onAxis,
@@ -287,9 +317,13 @@ export default function GamepadBridge({
 	}, []);
 	const isLoadedRef = useRef(false);
 	const safeThreshold = clampDeadzone(axisThreshold);
+	const safeGamepadIndex = normalizeGamepadIndex(gamepadIndex);
 	const initialThresholdRef = useRef(safeThreshold);
+	const initialGamepadIndexRef = useRef(safeGamepadIndex);
 	const thresholdRef = useRef(safeThreshold);
 	thresholdRef.current = safeThreshold;
+	const gamepadIndexRef = useRef(safeGamepadIndex);
+	gamepadIndexRef.current = safeGamepadIndex;
 
 	const callbacksRef = useRef({
 		onDpad,
@@ -308,7 +342,14 @@ export default function GamepadBridge({
 		onState,
 	};
 
-	const html = useMemo(() => buildBridgeHtml(initialThresholdRef.current), []);
+	const html = useMemo(
+		() =>
+			buildBridgeHtml(
+				initialThresholdRef.current,
+				initialGamepadIndexRef.current,
+			),
+		[],
+	);
 
 	const focusBridge = useCallback(() => {
 		// On Android controllers, ensure the WebView is focusable so DPAD events feed navigator.getGamepads
@@ -333,11 +374,20 @@ export default function GamepadBridge({
 		);
 	}, []);
 
+	const syncGamepadIndex = useCallback((value: number | null) => {
+		const node = webviewRef.current;
+		if (!node) return;
+		node.injectJavaScript(
+			`window.__earlSetGamepadIndex && window.__earlSetGamepadIndex(${value === null ? "null" : value}); true;`,
+		);
+	}, []);
+
 	const handleLoad = useCallback(() => {
 		isLoadedRef.current = true;
 		focusBridge();
 		syncDeadzone(thresholdRef.current);
-	}, [focusBridge, syncDeadzone]);
+		syncGamepadIndex(gamepadIndexRef.current);
+	}, [focusBridge, syncDeadzone, syncGamepadIndex]);
 
 	useEffect(() => {
 		if (enabled) {
@@ -351,6 +401,11 @@ export default function GamepadBridge({
 		if (!enabled || !isLoadedRef.current) return;
 		syncDeadzone(safeThreshold);
 	}, [enabled, safeThreshold, syncDeadzone]);
+
+	useEffect(() => {
+		if (!enabled || !isLoadedRef.current) return;
+		syncGamepadIndex(safeGamepadIndex);
+	}, [enabled, safeGamepadIndex, syncGamepadIndex]);
 
 	useEffect(() => {
 		if (!enabled || !vibrationRequest) return;

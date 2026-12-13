@@ -131,6 +131,8 @@ export type GamepadBridgeProps = {
 	enabled?: boolean;
 	/** Deadzone threshold in `[0, 1]` applied to analog axes. Defaults to `0.15`. */
 	axisThreshold?: number;
+	/** Optional gamepad slot index (`0`, `1`, …). When omitted, prefers slot `0` and falls back to the first connected pad. */
+	gamepadIndex?: number;
 	/** Convenience callback for standard D-pad button presses/releases (indices 12–15). */
 	onDpad?: (event: DpadEvent) => void;
 	/** Called when any button press, release, or analog value changes. */
@@ -155,6 +157,8 @@ export type UseGamepadOptions = {
 	enabled?: boolean;
 	/** Deadzone threshold in `[0, 1]` applied to analog axes. Defaults to `0.15`. */
 	axisThreshold?: number;
+	/** Optional gamepad slot index (`0`, `1`, …). When omitted, prefers slot `0` and falls back to the first connected pad. */
+	gamepadIndex?: number;
 	/** Called when any button press, release, or analog value changes. */
 	onButton?: (event: ButtonEvent) => void;
 	/** Called when an axis moves outside the deadzone or returns to rest. */
@@ -181,8 +185,8 @@ export type UseGamepadReturn = {
 	bridge: ReactNode;
 	/** Metadata for the currently active controller. */
 	info: GamepadInfo;
-	/** Trigger dual-rumble vibration when supported by the controller. */
-	vibrate: (duration?: number, strength?: number) => void;
+	/** Trigger dual-rumble vibration when supported by the controller. `weakStrength` defaults to `strength`. */
+	vibrate: (duration?: number, strength?: number, weakStrength?: number) => void;
 	/** Cancel any in-flight vibration when supported by the controller. */
 	stopVibration: () => void;
 };
@@ -193,4 +197,14 @@ export type GamepadDebugProps = {
 	enabled?: boolean;
 	/** Deadzone threshold in `[0, 1]` applied to analog axes. Defaults to `0.15`. */
 	axisThreshold?: number;
+	/** Optional gamepad slot index (`0`, `1`, …). Defaults to first connected pad. */
+	gamepadIndex?: number;
+};
+
+/** Value provided by {@link GamepadProvider} and returned by {@link useGamepadContext}. */
+export type GamepadContextValue = Omit<UseGamepadReturn, "bridge">;
+
+/** Props for the {@link GamepadProvider} component. */
+export type GamepadProviderProps = UseGamepadOptions & {
+	children: ReactNode;
 };

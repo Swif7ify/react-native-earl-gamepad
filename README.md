@@ -7,7 +7,7 @@
 
 WebView-based gamepad bridge for React Native. Polls `navigator.getGamepads()` in a hidden WebView and surfaces buttons, sticks, d-pad, touchpad click, and connection events to JS.
 
--   Components: `GamepadBridge`, `useGamepad`, and `GamepadDebug`.
+-   Components: `GamepadBridge`, `useGamepad`, `GamepadProvider`, `useGamepadContext`, and `GamepadDebug`.
 -   Deadzone handling (default `0.15`) with auto-clear on disconnect and live state snapshots to avoid stuck buttons.
 -   Typed events for buttons, axes, d-pad, touchpad click, status, and a full-state snapshot.
 
@@ -135,6 +135,31 @@ export function HUD() {
 }
 ```
 
+### Shared provider (`GamepadProvider` + `useGamepadContext`)
+
+Wrap your app once in `<GamepadProvider>` to mount a single hidden WebView bridge and read gamepad state from any descendant component without manually rendering `{bridge}`.
+
+```tsx
+import { GamepadProvider, useGamepadContext } from "react-native-earl-gamepad";
+
+function PlayerHUD() {
+	const { axes, isPressed, vibrate } = useGamepadContext();
+	return (
+		<Text onPress={() => vibrate(400, 0.8, 0.3)}>
+			A held? {isPressed("a") ? "yes" : "no"} | X: {axes.leftX?.toFixed(2)}
+		</Text>
+	);
+}
+
+export default function App() {
+	return (
+		<GamepadProvider axisThreshold={0.15}>
+			<PlayerHUD />
+		</GamepadProvider>
+	);
+}
+```
+
 ### Visual debugger
 
 Drop-in component to see a controller diagram that lights up buttons, shows stick offsets, and lists state. Shows live metadata (name/vendor/product, mapping, axes/buttons count, vibration support) and includes vibration test buttons plus a loader prompt when no pad is connected.
@@ -182,6 +207,7 @@ npx expo start
 
 -   `enabled?: boolean` — mount/unmount the hidden WebView. Default `true`.
 -   `axisThreshold?: number` — deadzone applied to axes (updates dynamically without reloading the WebView). Default `0.15`.
+-   `gamepadIndex?: number` — optional controller slot (`0`, `1`, …). When omitted, prefers slot `0` and falls back to the first connected pad.
 -   `onButton?: (event: ButtonEvent) => void` — fired on button press/release/value change.
 -   `onAxis?: (event: AxisEvent) => void` — fired when an axis changes beyond threshold.
 -   `onDpad?: (event: DpadEvent) => void` — convenience mapping of button indices 12–15.
@@ -197,6 +223,7 @@ Options:
 
 -   `enabled?: boolean` — defaults to `true`. When false, state resets and axes zero out.
 -   `axisThreshold?: number` — deadzone for axes. Default `0.15`.
+-   `gamepadIndex?: number` — optional controller slot (`0`, `1`, …). Defaults to first connected pad.
 -   `onButton`, `onAxis`, `onDpad`, `onStatus`, `onInfo` — same semantics as `GamepadBridge`.
 
 Return shape:
@@ -207,13 +234,19 @@ Return shape:
 -   `isPressed(key: GamepadButtonName): boolean` — helper to check a single button.
 -   `bridge: React.ReactNode` — render once to enable polling.
 -   `info: GamepadInfo` — metadata for the active controller (id, vendor/product if exposed, mapping, counts, vibration support, timestamp, index).
--   `vibrate(duration?: number, strength?: number): void` — fire a short rumble when `vibrationActuator` is available.
+-   `vibrate(duration?: number, strength?: number, weakStrength?: number): void` — fire a dual-rumble vibration when `vibrationActuator` is available (`weakStrength` defaults to `strength`).
 -   `stopVibration(): void` — stop an in-flight vibration when supported.
+
+### `GamepadProvider` & `useGamepadContext`
+
+-   `GamepadProvider` accepts all `useGamepad` options plus `children`, mounts one hidden `GamepadBridge`, and shares the state via context.
+-   `useGamepadContext()` returns `{ pressedButtons, axes, buttonValues, isPressed, info, vibrate, stopVibration }` from the nearest `GamepadProvider`.
 
 ### `GamepadDebug`
 
 -   `enabled?: boolean` — defaults to `true`.
 -   `axisThreshold?: number` — defaults to `0.15`.
+-   `gamepadIndex?: number` — optional controller slot (`0`, `1`, …). Defaults to first connected pad.
 
 ## Events and types
 
@@ -223,7 +256,7 @@ Return shape:
 -   `StatusEvent`: `{ type: 'status'; state: 'connected' | 'disconnected' }`
 -   `InfoEvent`: controller metadata payload (name/vendor/product, mapping, counts, vibration capability, timestamp, index, etc.)
 -   `StateEvent`: `{ type: 'state'; pressed: GamepadButtonName[]; values: Partial<Record<GamepadButtonName, number>>; axes: Partial<Record<StickAxisName, number>> }`
--   Component/hook types also exported: `GamepadBridgeProps`, `UseGamepadOptions`, `UseGamepadReturn`, `GamepadDebugProps`, `VibrationRequest`, `GamepadInfo`, `GamepadMessage`.
+-   Component/hook types also exported: `GamepadBridgeProps`, `UseGamepadOptions`, `UseGamepadReturn`, `GamepadDebugProps`, `GamepadProviderProps`, `GamepadContextValue`, `VibrationRequest`, `GamepadInfo`, `GamepadMessage`.
 
 Button names map to the standard gamepad layout (`a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `back`, `start`, `ls`, `rs`, `dpadUp`, `dpadDown`, `dpadLeft`, `dpadRight`, `home`, `touchpad`). Unknown indices fall back to `button-N`. Axes map to `leftX`, `leftY`, `rightX`, `rightY` with fallbacks `axis-N`.
 
@@ -245,7 +278,7 @@ Button names map to the standard gamepad layout (`a`, `b`, `x`, `y`, `lb`, `rb`,
 
 ## Patterns
 
--   **Single place to render**: call `useGamepad` (or mount `GamepadBridge`) once near the root (e.g., inside your own React Context provider) and share its state across screens so you don't mount multiple WebViews.
+-   **Single place to render**: wrap your root component in `<GamepadProvider>` and consume state anywhere via `useGamepadContext()`, so only one WebView is ever mounted.
 -   **Status-aware UI**: use `onStatus` to disable controls until `connected` and to reset UI on `disconnected`.
 -   **Custom deadzone per screen**: pass `axisThreshold` to either the bridge or the hook depending on which you render.
 
@@ -253,10 +286,12 @@ Button names map to the standard gamepad layout (`a`, `b`, `x`, `y`, `lb`, `rb`,
 
 ```sh
 npm install
+npm run typecheck
 npm run build
+npm test
 ```
 
-Build outputs to `dist/` with type declarations.
+Build outputs CommonJS (`dist/`) and ES modules (`dist/esm/`) with type declarations and source maps.
 
 ## Troubleshooting
 

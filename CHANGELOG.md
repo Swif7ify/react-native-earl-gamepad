@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Added `<GamepadProvider>` and `useGamepadContext()` for single-bridge shared gamepad state across component trees.
+- Added optional `gamepadIndex?: number` prop/option on `GamepadBridge`, `useGamepad`, `GamepadProvider`, and `GamepadDebug` for targeting a specific controller slot.
+- Added optional `weakStrength?: number` parameter to `vibrate(duration?, strength?, weakStrength?)` for asymmetric dual-rumble motor control.
+- Exported TypeScript types (`GamepadBridgeProps`, `UseGamepadOptions`, `UseGamepadReturn`, `GamepadDebugProps`, `GamepadProviderProps`, `GamepadContextValue`, `VibrationRequest`) with JSDoc comments.
+- Added dual CommonJS + ESM build output (`dist/` and `dist/esm/`), `package.json` `exports`, `"sideEffects": false` for tree-shaking, source/declaration maps, and `typecheck`/`test`/`prepublishOnly` scripts.
+- Added automated unit tests (`node --test`) and GitHub Actions CI workflow (Node 22 LTS).
+
+### Fixed
+
+- Fixed `Vendor:`/`Product:` regex escaping inside the WebView bridge template literal so IDs containing spaces parse correctly.
+- Fixed slow stick and analog trigger movements silently dropping when per-frame deltas stayed under `0.01`.
+- Fixed `onAxis` not receiving `0` reset events on `gamepaddisconnected` and preserved default 4-axis keys in `useGamepad` after disconnect.
+- Fixed controllers in non-zero slots (`pads[1+]`) being ignored when slot `0` is empty.
+- Fixed duplicate `dpad` events firing on analog value fluctuations while `pressed` stayed unchanged.
+- Fixed dynamic `axisThreshold` changes reloading the entire WebView (now updated live via `injectJavaScript`) and removed `.toFixed(2)` precision truncation.
+- Fixed stale queued vibrations firing when re-enabling after `enabled={false}`, guarded WebView JS calls, hardened Android `setNativeProps` for React Native New Architecture (Fabric), and fixed RN `0.72` stick guide-line compatibility in `GamepadDebug`.
+
+### Changed
+
+- Batched per-frame WebView messages and excluded `timestamp` from `info` diffing to eliminate 60Hz metadata storms and redundant React re-renders.
+- Stabilized `useGamepad` callbacks via refs so inline callbacks no longer invalidate `bridge` memoization, and memoized `GamepadDebug` visual subcomponents.
+- Cleaned up unused styles in `GamepadDebug`, matched the `"Vibration, 1 sec"` test button duration to `1000ms`, reconciled `package.json` version with `CHANGELOG.md`, removed redundant `.npmignore`, and updated `README.md` API/troubleshooting docs.
+
 ## [0.7.6] - 2026-08-03
 
 ### Changed

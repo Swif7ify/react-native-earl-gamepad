@@ -53,6 +53,7 @@ function recordsEqual<K extends string>(
 export default function useGamepad({
 	enabled = true,
 	axisThreshold = 0.15,
+	gamepadIndex,
 	onButton,
 	onAxis,
 	onDpad,
@@ -197,23 +198,32 @@ export default function useGamepad({
 		[resetState],
 	);
 
-	const vibrate = useCallback((duration = 800, strength = 1) => {
-		if (!enabledRef.current) return;
-		vibrationNonce.current += 1;
-		const safeDuration = Number.isFinite(duration)
-			? Math.max(0, duration)
-			: 800;
-		const safeStrength = Number.isFinite(strength)
-			? Math.max(0, Math.min(strength, 1))
-			: 1;
-		setVibrationRequest({
-			type: "once",
-			duration: safeDuration,
-			strong: safeStrength,
-			weak: safeStrength,
-			nonce: vibrationNonce.current,
-		});
-	}, []);
+	const vibrate = useCallback(
+		(duration = 800, strength = 1, weakStrength?: number) => {
+			if (!enabledRef.current) return;
+			vibrationNonce.current += 1;
+			const safeDuration = Number.isFinite(duration)
+				? Math.max(0, duration)
+				: 800;
+			const safeStrong = Number.isFinite(strength)
+				? Math.max(0, Math.min(strength, 1))
+				: 1;
+			const safeWeak =
+				weakStrength === undefined
+					? safeStrong
+					: Number.isFinite(weakStrength)
+						? Math.max(0, Math.min(weakStrength, 1))
+						: safeStrong;
+			setVibrationRequest({
+				type: "once",
+				duration: safeDuration,
+				strong: safeStrong,
+				weak: safeWeak,
+				nonce: vibrationNonce.current,
+			});
+		},
+		[],
+	);
 
 	const stopVibration = useCallback(() => {
 		if (!enabledRef.current) return;
@@ -236,6 +246,7 @@ export default function useGamepad({
 			<GamepadBridge
 				enabled={enabled}
 				axisThreshold={axisThreshold}
+				gamepadIndex={gamepadIndex}
 				onDpad={handleDpad}
 				onButton={handleButton}
 				onAxis={handleAxis}
@@ -248,6 +259,7 @@ export default function useGamepad({
 		[
 			enabled,
 			axisThreshold,
+			gamepadIndex,
 			handleAxis,
 			handleButton,
 			handleDpad,
