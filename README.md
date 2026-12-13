@@ -43,7 +43,7 @@ yarn add react-native-earl-gamepad
 
 ### Render the bridge (minimal)
 
-Render the hidden WebView once in your tree to start polling the first connected pad (`navigator.getGamepads()[0]`).
+Render the hidden WebView once in your tree to start polling the active connected pad (`navigator.getGamepads()`, preferring slot `0` with fallback to the first connected pad).
 
 ```tsx
 import { GamepadBridge } from "react-native-earl-gamepad";
@@ -181,12 +181,14 @@ npx expo start
 ### `GamepadBridge` props
 
 -   `enabled?: boolean` — mount/unmount the hidden WebView. Default `true`.
--   `axisThreshold?: number` — deadzone applied to axes. Default `0.15`.
+-   `axisThreshold?: number` — deadzone applied to axes (updates dynamically without reloading the WebView). Default `0.15`.
 -   `onButton?: (event: ButtonEvent) => void` — fired on button press/release/value change.
 -   `onAxis?: (event: AxisEvent) => void` — fired when an axis changes beyond threshold.
 -   `onDpad?: (event: DpadEvent) => void` — convenience mapping of button indices 12–15.
 -   `onStatus?: (event: StatusEvent) => void` — `connected` / `disconnected` events.
--   `onState?: (event: StateEvent) => void` — full snapshot of pressed buttons, values, and axes each poll.
+-   `onInfo?: (event: InfoEvent) => void` — fired when controller connection status or hardware metadata changes.
+-   `onState?: (event: StateEvent) => void` — full snapshot of pressed buttons, values, and axes whenever input state changes.
+-   `vibrationRequest?: VibrationRequest` — imperative rumble (`type: "once"`) or stop (`type: "stop"`) command forwarded to `Gamepad.vibrationActuator`.
 -   `style?: StyleProp<ViewStyle>` — override container; default is a 1×1 transparent view.
 
 ### `useGamepad` options and return
@@ -195,7 +197,7 @@ Options:
 
 -   `enabled?: boolean` — defaults to `true`. When false, state resets and axes zero out.
 -   `axisThreshold?: number` — deadzone for axes. Default `0.15`.
--   `onButton`, `onAxis`, `onDpad`, `onStatus` — same semantics as `GamepadBridge`.
+-   `onButton`, `onAxis`, `onDpad`, `onStatus`, `onInfo` — same semantics as `GamepadBridge`.
 
 Return shape:
 
@@ -203,8 +205,8 @@ Return shape:
 -   `axes: Partial<Record<StickAxisName, number>>` — axis values with deadzone applied.
 -   `buttonValues: Partial<Record<GamepadButtonName, number>>` — last analog value per button (useful for LT/RT triggers).
 -   `isPressed(key: GamepadButtonName): boolean` — helper to check a single button.
--   `bridge: JSX.Element | null` — render once to enable polling.
--   `info: GamepadInfo` — metadata for the first controller (id, vendor/product if exposed, mapping, counts, vibration support, timestamp, index).
+-   `bridge: React.ReactNode` — render once to enable polling.
+-   `info: GamepadInfo` — metadata for the active controller (id, vendor/product if exposed, mapping, counts, vibration support, timestamp, index).
 -   `vibrate(duration?: number, strength?: number): void` — fire a short rumble when `vibrationActuator` is available.
 -   `stopVibration(): void` — stop an in-flight vibration when supported.
 
@@ -220,13 +222,14 @@ Return shape:
 -   `DpadEvent`: `{ type: 'dpad'; key: 'up' | 'down' | 'left' | 'right'; pressed: boolean }`
 -   `StatusEvent`: `{ type: 'status'; state: 'connected' | 'disconnected' }`
 -   `InfoEvent`: controller metadata payload (name/vendor/product, mapping, counts, vibration capability, timestamp, index, etc.)
--   `StateEvent`: `{ type: 'state'; pressed: GamepadButtonName[]; values: Record<GamepadButtonName, number>; axes: Record<StickAxisName, number> }`
+-   `StateEvent`: `{ type: 'state'; pressed: GamepadButtonName[]; values: Partial<Record<GamepadButtonName, number>>; axes: Partial<Record<StickAxisName, number>> }`
+-   Component/hook types also exported: `GamepadBridgeProps`, `UseGamepadOptions`, `UseGamepadReturn`, `GamepadDebugProps`, `VibrationRequest`, `GamepadInfo`, `GamepadMessage`.
 
-Button names map to the standard gamepad layout (`a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `back`, `start`, `ls`, `rs`, `dpadUp`, `dpadDown`, `dpadLeft`, `dpadRight`, `home`). Unknown indices fall back to `button-N`. Axes map to `leftX`, `leftY`, `rightX`, `rightY` with fallbacks `axis-N`.
+Button names map to the standard gamepad layout (`a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `back`, `start`, `ls`, `rs`, `dpadUp`, `dpadDown`, `dpadLeft`, `dpadRight`, `home`, `touchpad`). Unknown indices fall back to `button-N`. Axes map to `leftX`, `leftY`, `rightX`, `rightY` with fallbacks `axis-N`.
 
 ## Behavior notes
 
--   Reads only the first controller (`navigator.getGamepads()[0]`).
+-   Reads the active controller (prefers slot `0`, falling back to the first connected gamepad if slot `0` is empty).
 -   D-pad events mirror buttons 12–15; they emit separate `dpad` messages in addition to the raw button events.
 -   On disconnect, pressed state is cleared and release events are emitted so you do not get stuck buttons.
 -   Keep the bridge mounted; remounting clears internal state and can drop transient events.
@@ -242,7 +245,7 @@ Button names map to the standard gamepad layout (`a`, `b`, `x`, `y`, `lb`, `rb`,
 
 ## Patterns
 
--   **Single place to render**: put the bridge near the root (e.g., inside your `App` provider layer) and consume state anywhere via `useGamepad`.
+-   **Single place to render**: call `useGamepad` (or mount `GamepadBridge`) once near the root (e.g., inside your own React Context provider) and share its state across screens so you don't mount multiple WebViews.
 -   **Status-aware UI**: use `onStatus` to disable controls until `connected` and to reset UI on `disconnected`.
 -   **Custom deadzone per screen**: pass `axisThreshold` to either the bridge or the hook depending on which you render.
 
@@ -257,9 +260,8 @@ Build outputs to `dist/` with type declarations.
 
 ## Troubleshooting
 
--   **[Invariant Violation: Tried to register two views with the same name RNCWebView]**: Check your `package.json` for multiple instances of `react-native-webview` and uninstall any duplicates.
-    When you install `react-native-earl-gamepad`, `react-native-webview` is already included, so you should not install it separately. or you can check it by running `npm ls react-native-webview`.
--   **Gamepad not focusing on the app**: Ensure that your styles do not hide the `GamepadBridge` (e.g., `display: 'none'`), as this may prevent the WebView from receiving gamepad input. You can use `opacity: 0` or `width: 0, height: 0` instead.
+-   **[Invariant Violation: Tried to register two views with the same name RNCWebView]**: `react-native-webview` is declared as a `peerDependency` (npm v7+ installs it automatically; Expo/Yarn/pnpm users may need to install a single copy via `npx expo install react-native-webview` or `yarn add react-native-webview`). If this error appears, run `npm ls react-native-webview` to check for duplicate versions and deduplicate them so only one copy exists in your app.
+-   **Gamepad not focusing on the app**: Ensure that your styles do not hide the `GamepadBridge` with `display: 'none'` or `width: 0, height: 0`, as this can prevent the WebView from receiving gamepad input or focus on Android. Keep the default `width: 1, height: 1, opacity: 0` (with `position: 'absolute'`).
 
 ## License
 

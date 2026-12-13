@@ -4,43 +4,9 @@ import React, {
 	useMemo,
 	useRef,
 } from "react";
-import { Platform, StyleProp, ViewStyle } from "react-native";
+import { Platform } from "react-native";
 import WebView, { WebViewMessageEvent } from "react-native-webview";
-import type {
-	AxisEvent,
-	ButtonEvent,
-	DpadEvent,
-	InfoEvent,
-	StateEvent,
-	GamepadMessage,
-	StatusEvent,
-} from "./types";
-
-type VibrationRequest =
-	| {
-			type: "once";
-			duration: number;
-			strong: number;
-			weak: number;
-			nonce: number;
-	  }
-	| {
-			type: "stop";
-			nonce: number;
-	  };
-
-type Props = {
-	enabled?: boolean;
-	axisThreshold?: number; // deadzone for stick movement
-	onDpad?: (event: DpadEvent) => void; // backward compat convenience
-	onButton?: (event: ButtonEvent) => void;
-	onAxis?: (event: AxisEvent) => void;
-	onStatus?: (event: StatusEvent) => void;
-	onInfo?: (event: InfoEvent) => void;
-	onState?: (event: StateEvent) => void;
-	vibrationRequest?: VibrationRequest;
-	style?: StyleProp<ViewStyle>;
-};
+import type { GamepadBridgeProps, GamepadMessage } from "./types";
 
 type BatchEnvelope = {
 	type: "__batch";
@@ -314,7 +280,7 @@ export default function GamepadBridge({
 	onState,
 	vibrationRequest,
 	style,
-}: Props) {
+}: GamepadBridgeProps) {
 	const webviewRef = useRef<WebViewHandle | null>(null);
 	const setWebViewRef = useCallback((node: WebViewHandle | null) => {
 		webviewRef.current = node;

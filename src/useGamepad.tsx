@@ -12,32 +12,14 @@ import type {
 	DpadEvent,
 	GamepadButtonName,
 	GamepadInfo,
-	StickAxisName,
 	InfoEvent,
 	StateEvent,
 	StatusEvent,
+	StickAxisName,
+	UseGamepadOptions,
+	UseGamepadReturn,
+	VibrationRequest,
 } from "./types";
-
-type Options = {
-	enabled?: boolean;
-	axisThreshold?: number;
-	onButton?: (event: ButtonEvent) => void;
-	onAxis?: (event: AxisEvent) => void;
-	onDpad?: (event: DpadEvent) => void; // backward compat convenience
-	onStatus?: (event: StatusEvent) => void;
-	onInfo?: (event: InfoEvent) => void;
-};
-
-type Return = {
-	pressedButtons: Set<GamepadButtonName>;
-	axes: Partial<Record<StickAxisName, number>>;
-	buttonValues: Partial<Record<GamepadButtonName, number>>;
-	isPressed: (key: GamepadButtonName) => boolean;
-	bridge: React.ReactNode;
-	info: GamepadInfo;
-	vibrate: (duration?: number, strength?: number) => void;
-	stopVibration: () => void;
-};
 
 const DEFAULT_AXES: Partial<Record<StickAxisName, number>> = {
 	leftX: 0,
@@ -76,7 +58,7 @@ export default function useGamepad({
 	onDpad,
 	onStatus,
 	onInfo,
-}: Options = {}): Return {
+}: UseGamepadOptions = {}): UseGamepadReturn {
 	const [pressedButtons, setPressedButtons] = useState<
 		Set<GamepadButtonName>
 	>(() => new Set());
@@ -98,17 +80,8 @@ export default function useGamepad({
 		axes: 0,
 		buttons: 0,
 	});
-	const [vibrationRequest, setVibrationRequest] = useState<
-		| {
-				type: "once";
-				duration: number;
-				strong: number;
-				weak: number;
-				nonce: number;
-		  }
-		| { type: "stop"; nonce: number }
-		| null
-	>(null);
+	const [vibrationRequest, setVibrationRequest] =
+		useState<VibrationRequest | null>(null);
 
 	const pressedRef = useRef<Set<GamepadButtonName>>(new Set());
 	const committedPressedRef = useRef<Set<GamepadButtonName>>(pressedButtons);

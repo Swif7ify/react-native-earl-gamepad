@@ -9,12 +9,11 @@ import {
 	useWindowDimensions,
 } from "react-native";
 import useGamepad from "./useGamepad";
-import type { GamepadButtonName, StickAxisName } from "./types";
-
-type Props = {
-	enabled?: boolean;
-	axisThreshold?: number;
-};
+import type {
+	GamepadButtonName,
+	GamepadDebugProps,
+	StickAxisName,
+} from "./types";
 
 const format = (value?: number) => (value ?? 0).toFixed(2);
 
@@ -408,7 +407,7 @@ const StickCard = memo(function StickCard({
 export default function GamepadDebug({
 	enabled = true,
 	axisThreshold = 0.15,
-}: Props) {
+}: GamepadDebugProps) {
 	const {
 		bridge,
 		pressedButtons,
@@ -518,14 +517,16 @@ export default function GamepadDebug({
 							<>
 								<View style={styles.testsRow}>
 									<Pressable
+										accessibilityRole="button"
 										style={styles.button}
-										onPress={() => vibrate(900, 1)}
+										onPress={() => vibrate(1000, 1)}
 									>
 										<Text style={styles.buttonText}>
 											Vibration, 1 sec
 										</Text>
 									</Pressable>
 									<Pressable
+										accessibilityRole="button"
 										style={styles.button}
 										onPress={stopVibration}
 									>
@@ -598,36 +599,6 @@ const styles = StyleSheet.create({
 		paddingBottom: 24,
 		gap: 12,
 	},
-	title: {
-		fontSize: 18,
-		fontWeight: "700",
-		color: "#0f172a",
-	},
-	headerRow: {
-		flexDirection: "row",
-		justifyContent: "space-between",
-		alignItems: "center",
-		gap: 12,
-	},
-	tag: {
-		backgroundColor: "#e2e8f0",
-		paddingVertical: 6,
-		paddingHorizontal: 12,
-		borderRadius: 999,
-		borderWidth: 1,
-		borderColor: "#cbd5e1",
-	},
-	tagText: {
-		color: "#0f172a",
-		fontWeight: "700",
-		fontSize: 12,
-	},
-	subtitle: {
-		marginTop: 4,
-		fontSize: 14,
-		fontWeight: "600",
-		color: "#475569",
-	},
 	muted: {
 		color: "#64748b",
 		fontSize: 13,
@@ -656,24 +627,6 @@ const styles = StyleSheet.create({
 		color: "#0f172a",
 		fontSize: 13,
 		fontWeight: "700",
-	},
-	axisItem: {
-		padding: 8,
-		borderRadius: 8,
-		backgroundColor: "#f8fafc",
-		borderWidth: 1,
-		borderColor: "#cbd5e1",
-		minWidth: 90,
-	},
-	axisLabel: {
-		color: "#0f172a",
-		fontSize: 12,
-		fontWeight: "600",
-	},
-	axisValue: {
-		color: "#0f172a",
-		fontSize: 16,
-		fontVariant: ["tabular-nums"],
 	},
 	stickGrid: {
 		flexDirection: "row",
@@ -901,21 +854,10 @@ const styles = StyleSheet.create({
 		alignItems: "center",
 		justifyContent: "center",
 	},
-	buttonDisabled: {
-		backgroundColor: "#cbd5e1",
-	},
 	buttonText: {
 		color: "#f8fafc",
 		fontWeight: "700",
 		fontSize: 13,
-	},
-	buttonTextDisabled: {
-		color: "#475569",
-	},
-	axesGrid: {
-		flexDirection: "row",
-		flexWrap: "wrap",
-		gap: 8,
 	},
 	psWrapper: {
 		alignItems: "center",

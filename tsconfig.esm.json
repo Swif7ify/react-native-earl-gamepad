@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "ES2020",
+    "moduleResolution": "node",
+    "declaration": false,
+    "declarationMap": false,
+    "outDir": "dist/esm"
+  }
+}
