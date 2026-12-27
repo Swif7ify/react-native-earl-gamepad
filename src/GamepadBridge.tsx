@@ -202,6 +202,9 @@ const buildBridgeHtml = (
     const batch = [];
     const enqueue = (msg) => batch.push(msg);
     const gp = getActiveGamepad();
+    if (gp && activePadIndex !== null && gp.index !== activePadIndex) {
+      clearActiveInputs(enqueue);
+    }
     activePadIndex = gp ? gp.index : null;
     sendInfo(gp, enqueue);
     if (gp) {
