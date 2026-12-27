@@ -192,6 +192,44 @@ describe("GamepadBridge WebView script", () => {
 		assert.equal(info.connected, false);
 	});
 
+	it("releases the previous pad's inputs before reporting the new slot's inputs", () => {
+		const h = createHarness();
+		const pad = makePad();
+		pad.buttons[6] = { pressed: false, value: 0.4 };
+		pad.buttons[15] = { pressed: true, value: 1 };
+		pad.axes[3] = -0.75;
+		const compact = makePad({
+			index: 1,
+			buttons: [{ pressed: true, value: 1 }],
+			axes: [0, 0],
+		});
+		h.setPads([pad, compact]);
+		h.tick();
+
+		const select = (index) => {
+			h.window.__earlSetGamepadIndex(index);
+			return h.tick().messages.filter(
+				(m) => m.type !== "info" && m.type !== "state",
+			);
+		};
+		assert.deepEqual(select(0), []);
+		assert.deepEqual(select(null), []);
+		assert.deepEqual(select(1), [
+			{ type: "button", button: "lt", index: 6, pressed: false, value: 0 },
+			{ type: "button", button: "dpadRight", index: 15, pressed: false, value: 0 },
+			{ type: "dpad", key: "right", pressed: false },
+			{ type: "axis", axis: "rightY", index: 3, value: 0 },
+			{ type: "button", button: "a", index: 0, pressed: true, value: 1 },
+		]);
+		assert.deepEqual(select(0), [
+			{ type: "button", button: "a", index: 0, pressed: false, value: 0 },
+			{ type: "button", button: "lt", index: 6, pressed: false, value: 0.4 },
+			{ type: "button", button: "dpadRight", index: 15, pressed: true, value: 1 },
+			{ type: "dpad", key: "right", pressed: true },
+			{ type: "axis", axis: "rightY", index: 3, value: -0.75 },
+		]);
+	});
+
 	it("emits slow stick and analog trigger movements without drift drops and suppresses sub-0.01 noise", () => {
 		const h = createHarness({ deadzone: 0.15 });
 		const pad = makePad();
